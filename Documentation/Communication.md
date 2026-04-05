@@ -11,7 +11,7 @@ Each snow flake board has a data input and output pad to allow communication bet
 4. Theoretically, the communication can also be used to detect how many snow flake boards are part of the same strand. This final number can be reported back the whole strand. It would keep the firmware flexible, boards can be added and removed from a strand and the scenes would always work with the current number of snow flakes. While this is possible, it is not part of the current firmware implementation. This firmware always assumes a fixed number of snow flakes, which is configured in the firmware as a configuration variable.
 
 ## Basic Principle
-The communication is a primary/secondary system, where the first snow flake in the strand is the primary. The primary sends data down the strand which is received by the secondarys. Each secondary just passes the received data unmodified to the next secondary in the strand.
+The communication is a primary/secondary system, where the first snow flake in the strand is the primary. The primary sends data down the strand which is received by the secondaries. Each secondary just passes the received data unmodified to the next secondary in the strand.
 
 For robustness, the protocol uses a pulse length encoding. Different lengths of pulses encode bits and control information. Because of the variations in the CPU frequencies and unshielded cables, there is a certain timing tolerance built in the protocol.
 
@@ -44,11 +44,13 @@ There are a number of error situations in the negotiation:
 In this error cases, the snow flake will flag the error internally. The firmware will display a special scene to indicate the error to the user.
 
 ## Regular Communication
-The regular communication consist of 32bit values sent from the primary to all secondarys. Currently there is a single command implemented:
+The regular communication consist of 32bit values sent from the primary to all secondaries. Currently two commands are implemented:
 
 Blend scene: `0xA514YYXX` - XX is the new scene number, YY the entropy value for the new scene.
 
 This command is sent before all snow flakes shall blend to a new scene. A synchronisation signal is sent after this command, which will trigger the actual blend of the scene.
+
+Off: `0xA5150000` - Signals all secondaries to switch to the black (off) scene.
 
 ## Protocol
 The protocol is using a simple pulse length encoding to transfer data. A pulse is pulling the data line to high and back to low. The time while the line was held high determines the meaning of this information element.
@@ -57,8 +59,8 @@ A timer is used to measure the incoming pules. Another timer is used to generate
 
 - Length `0x0200`: Zero Bit
 - Length `0x0400`: One Bit
-- Length `0x0600`: Break Signal
-- Length `0x0800`: Synchronisation Signal
+- Length `0x0800`: Break Signal
+- Length `0x1000`: Synchronisation Signal
 
 For each transmission, a single 32bit value is sent. The lowest bit is sent first. A transmission consist of 32 zero or one bit signals, followed by a break signal.
 
