@@ -35,3 +35,6 @@ SnowFlakeFirmware/Debug/
 SnowFlakeFirmware/Release/
 SnowFlakeFirmware/jlink.config
 SnowFlakeFirmware/jlink.log
+
+# Other
+.DS_Store
