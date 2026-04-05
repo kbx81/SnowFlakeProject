@@ -85,6 +85,7 @@ DEFINES   = -D$(DEVICE) \
 
 CFLAGS    = $(CPUFLAGS) $(DEFINES) $(INCLUDES) \
             -Os -Wall -Wextra -ffunction-sections -fdata-sections \
+            -fvisibility=hidden \
             -fno-strict-aliasing \
             -flto \
             -fmerge-all-constants \

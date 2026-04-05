@@ -26,7 +26,6 @@
 #include "../PixelParticleMap.hpp"
 #include "../Communication.hpp"
 
-#include <random>
 
 
 namespace scene {
@@ -83,23 +82,27 @@ const PixelValue cParticleTrailLevels[cParticleTrailLength+1] = {
 
 void initialize(SceneData *sceneData, uint8_t entropy)
 {
-	// Pseudo random using seed.
-	std::ranlux24_base generator;
-	generator.seed(entropy);
-	
+	// Local xorshift32 seeded from entropy. OR with a non-zero constant so
+	// the state is never 0 regardless of the entropy byte value.
+	uint32_t rng = static_cast<uint32_t>(entropy) | 0x12345600u;
+	auto localRng = [&]() -> uint32_t {
+		rng ^= rng << 13;
+		rng ^= rng >> 17;
+		rng ^= rng << 5;
+		return rng;
+	};
+
 	// Prepare all particles.
-	std::uniform_int_distribution<uint8_t> randomX(0, gCanvas.cWidth-1);
-	std::uniform_int_distribution<uint16_t> randomY(0, cVirtualCanvasHeight-1);
-	std::uniform_int_distribution<uint8_t> randomSpeed(0x10, 0x40);
 	for (uint8_t i = 0; i < gPixelParticleMap.cParticleCount; ++i) {
 		auto particle = gPixelParticleMap.accessParticle(sceneData, i);
-		particle->x = randomX(generator);
-		particle->y = randomY(generator);
-		particle->ySpeed = randomSpeed(generator);
+		particle->x      = static_cast<uint8_t>(localRng() % gCanvas.cWidth);
+		particle->y      = static_cast<uint16_t>(localRng() % cVirtualCanvasHeight);
+		particle->ySpeed = static_cast<uint8_t>(
+			cMinimumSpeed + localRng() % (cMaximumSpeed - cMinimumSpeed + 1));
 	}
-	
+
 	// Set the offset to render the canvas.
-	sceneData->int8[cRenderYOffsetIndex] = (Communication::getIdentifier() + 1)	* cPlatformDistance;
+	sceneData->int8[cRenderYOffsetIndex] = (Communication::getIdentifier() + 1) * cPlatformDistance;
 }
 
 

@@ -24,13 +24,19 @@
 #include "SceneData.hpp"
 
 
-/// A simple pixel particle
+/// A simple pixel particle.
 ///
-struct __attribute__((packed)) PixelParticle 
+/// Field order places the 16-bit member first so it sits at offset 0 (naturally
+/// 2-byte aligned). This avoids the need for __attribute__((packed)) and lets
+/// the compiler use a single LDRH/STRH for `y` instead of the two-LDRB byte
+/// sequences that packed/unaligned access requires on Cortex-M0+.
+/// sizeof(PixelParticle) == 4 — identical to the previous packed layout.
+///
+struct PixelParticle
 {
-	uint8_t x; ///< The x position of the particle.
-	uint16_t y; ///< The y position of the particle.
-	uint8_t ySpeed; ///< The speed of the particle.
+	uint16_t y;      ///< The y position of the particle.
+	uint8_t  x;      ///< The x position of the particle.
+	uint8_t  ySpeed; ///< The speed of the particle.
 };
 
 

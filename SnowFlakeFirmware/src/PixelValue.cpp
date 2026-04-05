@@ -153,14 +153,14 @@ PixelValue& PixelValue::operator*=(const PixelValue &other)
 
 PixelValue& PixelValue::operator-=(const PixelValue &other)
 {
-	Fixed16::operator*=(other);
+	Fixed16::operator-=(other);
 	return *this;
 }
 
 
 PixelValue& PixelValue::operator+=(const PixelValue &other)
 {
-	Fixed16::operator*=(other);
+	Fixed16::operator+=(other);
 	return *this;
 }
 

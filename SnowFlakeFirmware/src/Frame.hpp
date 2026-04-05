@@ -24,7 +24,6 @@
 #include "PixelValue.hpp"
 
 #include <cstdint>
-#include <functional>
 
 
 /// The type used to represent a frame index.
@@ -50,12 +49,16 @@ public:
 	///
 	Frame(PixelValue pixelValue);
 	
-	/// Create a frame, using the given function.
+	/// Create a frame using any callable (lambda, function pointer, functor).
 	///
-	/// The function is called for each pixel, which is passed as the only argument.
-	/// It has to return the pixel value.
+	/// The callable receives the pixel index (0..cSize-1) and must return a PixelValue.
 	///
-	Frame(std::function<PixelValue(uint8_t)> pixelFn);
+	template<typename Fn>
+	Frame(Fn pixelFn) {
+		for (uint8_t i = 0; i < cSize; ++i) {
+			pixelValue[i] = pixelFn(i);
+		}
+	}
 	
 	/// dtor
 	///

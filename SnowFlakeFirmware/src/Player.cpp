@@ -61,6 +61,11 @@ FrameIndex gBlendCurrentFrame = 0;
 ///
 FrameIndex gBlendLastFrame = 0;
 
+/// Precomputed Fixed16 reciprocal of gBlendLastFrame (= 65536 / durationFrames).
+/// Set once at blend start; avoids float division in the per-frame blend path.
+///
+Fixed16::Type gBlendReciprocal = 0;
+
 
 void initialize()
 {
@@ -91,8 +96,9 @@ Frame getNextFrame()
 		if (++gSlotB.frame >= gSlotB.scene.getFrameCount()) {
 			gSlotB.frame = 0;
 		}
-		const float factor = static_cast<float>(gBlendCurrentFrame)/static_cast<float>(gBlendLastFrame);
-		frameA.blendTo(frameB, Fixed16(factor));
+		const Fixed16 factor(static_cast<Fixed16::Type>(
+			static_cast<uint32_t>(gBlendCurrentFrame) * static_cast<uint32_t>(gBlendReciprocal)));
+		frameA.blendTo(frameB, factor);
 		++gBlendCurrentFrame;
 		if (gBlendCurrentFrame >= gBlendLastFrame) {
 			std::memcpy(&gSlotA, &gSlotB, sizeof(Slot));
@@ -139,6 +145,7 @@ void blendToScene(Scene::Name sceneName, uint8_t entropy, FrameIndex durationFra
 	gSlotB.scene.init(&gSlotB.data, entropy);
 	gBlendCurrentFrame = 0;
 	gBlendLastFrame = durationFrames;
+	gBlendReciprocal = static_cast<Fixed16::Type>(65536u / durationFrames);
 	gState = State::Blend;
 }
 	

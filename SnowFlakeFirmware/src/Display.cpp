@@ -112,7 +112,11 @@ __aligned(4) const uint32_t cInitialTimingValues[cInitialLedMaskCount] {
 
 /// The counter for the PWM
 ///
-__aligned(4) uint8_t gPwmCounter = 0;
+/// __aligned(4) is intentionally omitted: on Cortex-M0+, LDRB/STRB are single
+/// instructions and therefore inherently atomic regardless of alignment. Forcing
+/// 4-byte alignment on a uint8_t wastes 3 bytes of BSS per variable for no gain.
+///
+uint8_t gPwmCounter = 0;
 
 /// The structure for a single display buffer.
 ///
@@ -135,28 +139,48 @@ __aligned(4) Buffer gBuffer[2];
 ///
 __aligned(4) uint32_t gInitialMasks[cInitialLedMaskCount];
 	
-/// The currently displayed buffer
+/// The currently displayed buffer index (0 or 1).
+/// Volatile because it is written by the main loop and read by the ISR.
+/// No forced alignment needed — LDRB/STRB are atomic on Cortex-M0+.
 ///
-__aligned(4) volatile uint8_t gDisplayedBufferIndex = 0;
-	
+volatile uint8_t gDisplayedBufferIndex = 0;
+
 /// The frame counter for the display.
+/// Volatile because it is written by the ISR and polled by the main loop.
+/// No forced alignment needed — LDRB/STRB are atomic on Cortex-M0+.
 ///
-__aligned(4) volatile uint8_t gFrameCounter = 0;
+volatile uint8_t gFrameCounter = 0;
 
 
 /// Calculate the LED masks for the given buffer.
 ///
+/// Uses a bucket-sort approach: O(N+M) instead of O(N*M).
+/// buffer->mask[] is reused as scratch space in Phase 1 (transition-off bitmasks),
+/// then overwritten with final output in Phase 2. Read-before-write at each index
+/// is safe because the scratch value is consumed before being replaced.
+///
 __attribute__((optimize(3))) // always optimize this function.
 void calculateLedMasksForBuffer(Buffer *buffer)
 {
-	for (uint8_t maskIndex = 0; maskIndex < cMaximumLevel; ++maskIndex) {
-		uint32_t mask = 0;
-		for (uint8_t ledIndex = 0; ledIndex < cLedCount; ++ledIndex) {
-			if (buffer->level[ledIndex] > maskIndex) {
-				mask |= cLedMasks[ledIndex];
+	// Phase 1: record which LED mask bits transition off at each brightness level.
+	std::memset(buffer->mask, 0, sizeof(uint32_t) * cMaximumLevel);
+	uint32_t activeMask = 0;
+	for (uint8_t ledIndex = 0; ledIndex < cLedCount; ++ledIndex) {
+		const uint8_t lv = buffer->level[ledIndex];
+		if (lv > 0) {
+			activeMask |= cLedMasks[ledIndex]; // LED starts active
+			if (lv < cMaximumLevel) {
+				buffer->mask[lv] |= cLedMasks[ledIndex]; // turns off at maskIndex == lv
 			}
+			// lv == cMaximumLevel: always on, no turn-off entry needed
 		}
-		buffer->mask[maskIndex] = ((~mask) & cPortMaskLed);
+		// lv == 0: never active
+	}
+
+	// Phase 2: walk all levels, draining activeMask as LEDs turn off.
+	for (uint8_t maskIndex = 0; maskIndex < cMaximumLevel; ++maskIndex) {
+		activeMask &= ~buffer->mask[maskIndex]; // remove LEDs transitioning at this level
+		buffer->mask[maskIndex] = ((~activeMask) & cPortMaskLed); // write final output
 	}
 }
 

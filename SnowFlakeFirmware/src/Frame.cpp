@@ -40,13 +40,6 @@ Frame::Frame(PixelValue pixelValue)
 }
 
 
-Frame::Frame(std::function<PixelValue(uint8_t)> pixelFn)
-{
-	for (uint8_t i = 0; i < cSize; ++i) {
-		this->pixelValue[i] = pixelFn(i);
-	}
-}
-
 
 Frame::~Frame()
 {
@@ -61,6 +54,7 @@ void Frame::writeToDisplay()
 }
 
 
+__attribute__((optimize(3)))
 void Frame::blendTo(const Frame &frame, Fixed16 factor)
 {
 	const auto factorA = PixelValue(factor).inverted();

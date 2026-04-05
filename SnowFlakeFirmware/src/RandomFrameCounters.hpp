@@ -26,8 +26,6 @@
 #include "Helper.hpp"
 #include "SceneData.hpp"
 
-#include <functional>
-
 
 /// This is a helper class which implements random frame counters for all LEDs in the array.
 ///
@@ -67,7 +65,8 @@ public:
 	///   called once for each pixel in the frame with "x" as argument. "x" is a normal
 	///   value between 0.0 and 1.0. 
 	///
-	Frame getFrame(SceneData *data, std::function<PixelValue(Fixed16)> pixelFn) const
+	template<typename Fn>
+	Frame getFrame(SceneData *data, Fn pixelFn) const
 	{
 		Frame frame;
 		for (uint8_t index = 0; index < Frame::cSize; ++index) {

@@ -24,15 +24,21 @@
 #include "Chip.hpp"
 #include "Hardware.hpp"
 
-#include <random>
+
+/// xorshift32 PRNG state. Must never be 0; initialized in Helper::initialize().
+///
+static uint32_t gXorshift32State __attribute__((aligned(4))) = 1;
+
+static inline uint32_t xorshift32()
+{
+	gXorshift32State ^= gXorshift32State << 13;
+	gXorshift32State ^= gXorshift32State >> 17;
+	gXorshift32State ^= gXorshift32State << 5;
+	return gXorshift32State;
+}
 
 
 namespace Helper {
-
-
-/// A fast lagged Fibonacci pseudo random number generator.
-///
-std::ranlux24_base gRandomGeneratorEngine; 
 
 
 /// The tick counter for the delay function.
@@ -48,8 +54,9 @@ void initialize()
 	// Enable the interrupt with a low priority.
 	NVIC_SetPriority(SysTick_IRQn, 2);
 	NVIC_EnableIRQ(SysTick_IRQn);
-	// Seed the PRND with some entropy.
-	gRandomGeneratorEngine.seed(Hardware::getEntropy());
+	// Seed the PRNG with hardware entropy. xorshift32 must never be 0.
+	gXorshift32State = Hardware::getEntropy();
+	if (gXorshift32State == 0) gXorshift32State = 1;
 }
 
 __attribute__((optimize(0))) // never optimize this function.
@@ -84,22 +91,21 @@ void waitForSystemTime(uint32_t systemTime)
 
 uint32_t getRandom32(uint32_t minimum, uint32_t maximum)
 {
-	std::uniform_int_distribution<> distribution(minimum, maximum);
-	return distribution(gRandomGeneratorEngine);
+	return minimum + (xorshift32() % (maximum - minimum + 1));
 }
 
 
 uint16_t getRandom16(uint16_t minimum, uint16_t maximum)
 {
-	std::uniform_int_distribution<> distribution(minimum, maximum);
-	return distribution(gRandomGeneratorEngine);
+	const uint32_t range = static_cast<uint32_t>(maximum) - minimum + 1;
+	return static_cast<uint16_t>(minimum + (xorshift32() % range));
 }
 
 
 uint8_t getRandom8(uint8_t minimum, uint8_t maximum)
 {
-	std::uniform_int_distribution<> distribution(minimum, maximum);
-	return distribution(gRandomGeneratorEngine);
+	const uint32_t range = static_cast<uint32_t>(maximum) - minimum + 1;
+	return static_cast<uint8_t>(minimum + (xorshift32() % range));
 }
 
 
