@@ -63,16 +63,23 @@ public:
 	
 	/// Set a pixel in the canvas.
 	///
+	/// The value is stored at display resolution (0–64) to reduce memory
+	/// from 4 bytes/pixel (Fixed16) to 1 byte/pixel. Precision beyond 1/64
+	/// is imperceptible since the display output rounds to the same scale.
+	///
 	void setPixel(const PixelPosition &position, const PixelValue value)
 	{
-		_pixel[position.y][position.x] = value;
+		_pixel[position.y][position.x] = value.convertToRange64();
 	}
-	
+
 	/// Get a pixel in the canvas.
 	///
-	const PixelValue& getPixel(const PixelPosition &position) const
+	PixelValue getPixel(const PixelPosition &position) const
 	{
-		return _pixel[position.y][position.x];
+		// Reconstruct PixelValue from the stored 0–64 level.
+		// convertToRange64() is `rawValue >> 10`, so the inverse is `level << 10`.
+		return PixelValue(static_cast<Fixed16::Type>(
+			static_cast<uint32_t>(_pixel[position.y][position.x]) << 10));
 	}
 	
 	/// Calculate a single frame.
@@ -89,7 +96,9 @@ public:
 	}
 	
 private:
-	PixelValue _pixel[height][width]; ///< The pixels of the canvas.
+	/// Pixels stored as display-native 0–64 levels (1 byte each) rather than
+	/// Fixed16 (4 bytes each). The 9×9 canvas shrinks from 324 bytes to 81 bytes.
+	uint8_t _pixel[height][width];
 };
 
 

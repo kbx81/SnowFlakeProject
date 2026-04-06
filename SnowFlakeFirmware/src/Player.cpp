@@ -112,14 +112,14 @@ Frame getNextFrame()
 void animate()
 {
 	// Create a trace output if enabled.
-	if (cTraceOutputSource == TraceOutputSource::FrameClaculationTime) {
+	if (cTraceOutputSource == TraceOutputSource::FrameCalculationTime) {
 		Hardware::setTraceOutputA();
 	}
 	// Get the next frame and write it into the display buffer.
 	auto frame = getNextFrame();
 	frame.writeToDisplay();
 	// Create a trace output if enabled.
-	if (cTraceOutputSource == TraceOutputSource::FrameClaculationTime) {
+	if (cTraceOutputSource == TraceOutputSource::FrameCalculationTime) {
 		Hardware::clearTraceOutputA();
 	}
 	// Wait for sync and display the new frame.

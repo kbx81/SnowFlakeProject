@@ -118,27 +118,23 @@ __aligned(4) const uint32_t cInitialTimingValues[cInitialLedMaskCount] {
 ///
 uint8_t gPwmCounter = 0;
 
-/// The structure for a single display buffer.
+/// Double-buffered LED brightness levels (0 to cMaximumLevel).
 ///
-struct Buffer
-{
-	/// The calculated LED masks to write into the port register.
-	///
-	uint32_t mask[cMaximumLevel];
-	
-	/// The LED level from 0 to cMaximumLevel, where cMaximumLevel is the brightest value.
-	///
-	uint8_t level[cLedCount];
-};
+/// The back buffer (index = gDisplayedBufferIndex ^ 1) is written by the main
+/// loop via setLedLevel(). The front buffer (index = gDisplayedBufferIndex) is
+/// read by the ISR on every regular PWM step to compute the PORT mask on-the-fly.
+///
+__aligned(4) uint8_t gLevel[2][cLedCount];
 
-/// The two buffers for the display.
+/// Double-buffered pre-computed PORT masks for the timing-critical initial PWM
+/// steps (indices 0 through cInitialLedMaskCount-1).
 ///
-__aligned(4) Buffer gBuffer[2];
-	
-/// The masks for the initial states of the LEDs.
+/// These 12 steps are written back-to-back with cycle-exact NOP delays, so their
+/// masks must already be computed before the ISR runs rather than derived from
+/// gLevel at interrupt time.
 ///
-__aligned(4) uint32_t gInitialMasks[cInitialLedMaskCount];
-	
+__aligned(4) uint32_t gInitialMasks[2][cInitialLedMaskCount];
+
 /// The currently displayed buffer index (0 or 1).
 /// Volatile because it is written by the main loop and read by the ISR.
 /// No forced alignment needed — LDRB/STRB are atomic on Cortex-M0+.
@@ -152,45 +148,51 @@ volatile uint8_t gDisplayedBufferIndex = 0;
 volatile uint8_t gFrameCounter = 0;
 
 
-/// Calculate the LED masks for the given buffer.
+/// Calculate the initial LED masks for the given buffer index.
 ///
-/// Uses a bucket-sort approach: O(N+M) instead of O(N*M).
-/// buffer->mask[] is reused as scratch space in Phase 1 (transition-off bitmasks),
-/// then overwritten with final output in Phase 2. Read-before-write at each index
-/// is safe because the scratch value is consumed before being replaced.
+/// Uses the same bucket-sort approach as the original calculateLedMasksForBuffer,
+/// but restricted to the first cInitialLedMaskCount steps only. LEDs whose
+/// level falls within [1, cInitialLedMaskCount) have a brief on-time that must
+/// be pre-computed; LEDs at or above cInitialLedMaskCount remain active through
+/// the entire initial sequence and are handled on-the-fly in the regular ISR path.
+///
+/// O(N+M) where N = cLedCount (19) and M = cInitialLedMaskCount (12).
 ///
 __attribute__((optimize(3))) // always optimize this function.
-void calculateLedMasksForBuffer(Buffer *buffer)
+void calculateInitialMasksForBuffer(uint8_t bufferIndex)
 {
-	// Phase 1: record which LED mask bits transition off at each brightness level.
-	std::memset(buffer->mask, 0, sizeof(uint32_t) * cMaximumLevel);
+	uint32_t * const masks = gInitialMasks[bufferIndex];
+	const uint8_t * const levels = gLevel[bufferIndex];
+
+	// Phase 1: record which LED mask bits transition off within the initial range.
+	std::memset(masks, 0, sizeof(uint32_t) * cInitialLedMaskCount);
 	uint32_t activeMask = 0;
 	for (uint8_t ledIndex = 0; ledIndex < cLedCount; ++ledIndex) {
-		const uint8_t lv = buffer->level[ledIndex];
+		const uint8_t lv = levels[ledIndex];
 		if (lv > 0) {
 			activeMask |= cLedMasks[ledIndex]; // LED starts active
-			if (lv < cMaximumLevel) {
-				buffer->mask[lv] |= cLedMasks[ledIndex]; // turns off at maskIndex == lv
+			if (lv < cInitialLedMaskCount) {
+				masks[lv] |= cLedMasks[ledIndex]; // turns off at maskIndex == lv
 			}
-			// lv == cMaximumLevel: always on, no turn-off entry needed
+			// lv >= cInitialLedMaskCount: stays active through all initial steps
 		}
 		// lv == 0: never active
 	}
 
-	// Phase 2: walk all levels, draining activeMask as LEDs turn off.
-	for (uint8_t maskIndex = 0; maskIndex < cMaximumLevel; ++maskIndex) {
-		activeMask &= ~buffer->mask[maskIndex]; // remove LEDs transitioning at this level
-		buffer->mask[maskIndex] = ((~activeMask) & cPortMaskLed); // write final output
+	// Phase 2: walk the initial levels, draining activeMask as LEDs turn off.
+	for (uint8_t maskIndex = 0; maskIndex < cInitialLedMaskCount; ++maskIndex) {
+		activeMask &= ~masks[maskIndex]; // remove LEDs transitioning at this level
+		masks[maskIndex] = ((~activeMask) & cPortMaskLed); // write final output
 	}
 }
 
-	
+
 void initialize()
 {
-	// Clear the buffers.
-	std::memset(&gBuffer, 0, sizeof(Buffer)*2);
-	// Prepare the masks for the first (currently displayed) buffer.
-	calculateLedMasksForBuffer(gBuffer);
+	// Clear the level buffers.
+	std::memset(gLevel, 0, sizeof(gLevel));
+	// Prepare the initial masks for the first (currently displayed) buffer.
+	calculateInitialMasksForBuffer(0);
 
 	// Configure all LED pins as outputs.
 	PORT->Group[0].DIR.reg |= cPortMaskLed;
@@ -241,15 +243,15 @@ void setLedLevel(uint8_t ledIndex, uint8_t level)
 	if (level > cMaximumLevel) {
 		level = cMaximumLevel;
 	}
-	gBuffer[gDisplayedBufferIndex^1].level[ledIndex] = level;
+	gLevel[gDisplayedBufferIndex^1][ledIndex] = level;
 }
 
 
 void synchronizeAndShow()
 {
-	// Prepare the masks for the new buffer.
+	// Prepare the initial masks for the new buffer.
 	const uint8_t targetBuffer = (gDisplayedBufferIndex^1);
-	calculateLedMasksForBuffer(gBuffer + targetBuffer);
+	calculateInitialMasksForBuffer(targetBuffer);
 	// If we already are at the frame boundary, skip a frame.
 	if ((gFrameCounter&0b111) == 0) {
 		while ((gFrameCounter&0b111) == 0) {}; // wait
@@ -258,9 +260,9 @@ void synchronizeAndShow()
 	while ((gFrameCounter&0b111)!=0) {}; // wait
 	gDisplayedBufferIndex = targetBuffer; // flip the buffer.
 	// Copy the current levels back to the new back buffer.
-	std::memcpy(gBuffer[gDisplayedBufferIndex^1].level, gBuffer[gDisplayedBufferIndex].level, sizeof(uint8_t)*cLedCount);
+	std::memcpy(gLevel[gDisplayedBufferIndex^1], gLevel[gDisplayedBufferIndex], sizeof(uint8_t)*cLedCount);
 	// Toggle trace output B if this is the first frame.
-	if (cTraceOutputSource == TraceOutputSource::FrameClaculationTime) {
+	if (cTraceOutputSource == TraceOutputSource::FrameCalculationTime) {
 		Hardware::toggleTraceOutputB();
 	}
 }
@@ -268,11 +270,10 @@ void synchronizeAndShow()
 
 void activateTestPattern()
 {
-	auto buffer = gBuffer;
-	for (uint8_t maskIndex = 0; maskIndex < cMaximumLevel; ++maskIndex) {
-		buffer->mask[maskIndex] = (((maskIndex & 1) == 0) ? cPortMaskLed : 0);
-	}
+	// Set all LEDs to half brightness as a visual test.
+	std::memset(gLevel, cMaximumLevel / 2, sizeof(gLevel));
 	gDisplayedBufferIndex = 0;
+	calculateInitialMasksForBuffer(0);
 }
 
 
@@ -290,37 +291,52 @@ void onInterrupt()
 	}
 	// Prepare a copy of the PWM counter value.
 	const auto currentPwmValue = gPwmCounter;
-	// The display buffer to show.
-	const Buffer &buffer = gBuffer[gDisplayedBufferIndex];
+	// Cache the displayed buffer index (volatile — read once).
+	const auto displayedIndex = gDisplayedBufferIndex;
 	// The current state of the IO lines without the LEDs.
 	const uint32_t portState = (PORT_IOBUS->Group[0].OUT.reg & (~cPortMaskLed));
-	// Configure the next CC0 value
-	TC0->COUNT16.CC[0].reg = cTimingValues[currentPwmValue];
-	while (TC0->COUNT16.STATUS.bit.SYNCBUSY) {};	
 	// Check for the special case of the first PWM values.
 	if (currentPwmValue == 0) {
+		// Commit CC[0] now, while the timer count is still 0. The initial sequence
+		// takes ~63 μs but cTimingValues[0] = 250 ticks = 41.7 μs, so the timer
+		// overflows during this ISR — CC[0] must be written and synced before that
+		// happens, which is why this write stays at the top with the SYNCBUSY poll.
+		TC0->COUNT16.CC[0].reg = cTimingValues[0];
+		while (TC0->COUNT16.STATUS.bit.SYNCBUSY) {};
 		// Display all initial masks.
-		PORT_IOBUS->Group[0].OUT.reg = portState | buffer.mask[0];
-		PORT_IOBUS->Group[0].OUT.reg = portState | buffer.mask[1];
+		PORT_IOBUS->Group[0].OUT.reg = portState | gInitialMasks[displayedIndex][0];
+		PORT_IOBUS->Group[0].OUT.reg = portState | gInitialMasks[displayedIndex][1];
 		__NOP();
 		__NOP();
 		__NOP();
-		PORT_IOBUS->Group[0].OUT.reg = portState | buffer.mask[2];
+		PORT_IOBUS->Group[0].OUT.reg = portState | gInitialMasks[displayedIndex][2];
 		for (uint8_t i = 3; i < cInitialLedMaskCount; ++i) {
 			Helper::delayNop(cInitialTimingValues[i]);
-			PORT_IOBUS->Group[0].OUT.reg = portState | buffer.mask[i];
+			PORT_IOBUS->Group[0].OUT.reg = portState | gInitialMasks[displayedIndex][i];
 		}
 		// Update the PWM counter to the first regular step.
 		gPwmCounter = cInitialLedMaskCount;
 	} else {
-		// Send the new mask to the port
-		PORT_IOBUS->Group[0].OUT.reg = portState | buffer.mask[currentPwmValue];
+		// Compute the PORT mask on-the-fly from the current level data.
+		// At 48 MHz with ~3000 cycles/interrupt this loop (~90 cycles) is negligible.
+		uint32_t activeMask = 0;
+		const uint8_t * const lvl = gLevel[displayedIndex];
+		for (uint8_t i = 0; i < cLedCount; ++i) {
+			if (lvl[i] > currentPwmValue) activeMask |= cLedMasks[i];
+		}
+		PORT_IOBUS->Group[0].OUT.reg = portState | (~activeMask & cPortMaskLed);
 		// Increase the PWM counter for the next call.
 		++gPwmCounter;
 		if (gPwmCounter>=cMaximumLevel) {
 			gPwmCounter = 0;
 			++gFrameCounter;
 		}
+		// Preload CC[0] for the next interval at the end of the ISR rather than
+		// the start. The next ISR fires at cTimingValues[currentPwmValue] ticks from
+		// now (≥20 μs for step 12, up to 200 μs for step 63). SYNCBUSY resolves in
+		// ≤2 peripheral cycles (~333 ns), so it always completes during the idle gap —
+		// no polling loop needed.
+		TC0->COUNT16.CC[0].reg = cTimingValues[currentPwmValue];
 	}
 	// Handle the trace outputs.
 	if (cTraceOutputSource == TraceOutputSource::DisplayInterruptTime) {
